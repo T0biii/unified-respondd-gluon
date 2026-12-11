@@ -1,0 +1,88 @@
+# unified-respondd-gluon
+
+Bringt die Access Points eines WLAN-Controllers (UniFi, Omada, UISP) auf die Freifunk-Karte. Dazu läuft [unified_respondd](https://github.com/freifunkMUC/unified_respondd) direkt auf dem Gluon-Offloader im selben Netz wie der Controller.
+
+Entwickelt und getestet auf einem NanoPi R2S mit FFMUC-Gluon (Parker, OpenWrt 25.12, `apk`). Auf Knoten mit batman-Domäne und `opkg` sollte es auch laufen, dort ist es aber nicht getestet.
+
+## Schnellstart
+
+Per SSH auf dem Offloader (als root):
+
+```sh
+wget -O /root/install-unified-respondd.sh https://raw.githubusercontent.com/T0biii/unified-respondd-gluon/main/install-unified-respondd.sh && sh /root/install-unified-respondd.sh
+```
+
+Falls `wget` kein HTTPS kann: vorher `apk add libustream-mbedtls` bzw. `opkg install libustream-mbedtls`.
+
+Beim ersten Lauf legt das Skript die Vorlage `/etc/unified_respondd.yaml` an. Die MAC des Knotens, die Domäne und die Nodelist trägt es selbst ein. Danach:
+
+```sh
+vi /etc/unified_respondd.yaml             # controller_url, username, password, ssid_regex
+unified-respondd --dry-run                # Controller einmal abfragen, JSON ausgeben, nichts senden
+sh /root/install-unified-respondd.sh      # startet den Dienst, sobald kein CHANGE_ME mehr drin steht
+logread -e unified -f                     # Logs
+```
+
+Läuft alles, steht im Log etwa jede Minute eine Zeile wie `5 APs an [2001:db8::1]:43210 (wg_...) gesendet`. Ein paar Minuten später erscheinen die APs auf der Karte als Nachbarn des Offloaders.
+
+## Was das Skript macht
+
+1. installiert Python 3 (`python3`, `python3-pip`, `python3-yaml`, `python3-requests`, `ca-bundle`) per `apk` oder `opkg`,
+2. installiert unified_respondd und seine reinen Python-Abhängigkeiten in fest gepinnten Versionen nach `/opt/unified-respondd`, ohne Compiler,
+3. erkennt den Modus, *Parker* oder *batman*, und legt den Wrapper `/usr/sbin/unified-respondd` an,
+4. richtet den procd-Dienst `/etc/init.d/unified-respondd` ein und aktiviert ihn,
+5. trägt Config, Skript und Dienst in `/etc/sysupgrade.conf` ein, damit sie Firmware-Updates überstehen.
+
+Das Skript lässt sich beliebig oft ausführen. Deine Config bleibt dabei unverändert.
+
+| Aufruf | Wirkung |
+|---|---|
+| `sh install-unified-respondd.sh` | installieren / aktualisieren / Dienst neu starten |
+| `sh install-unified-respondd.sh --find-yanic` | nur batman: yanic-Adresse im Mesh suchen |
+| `sh install-unified-respondd.sh --uninstall` | alles entfernen, Config bleibt liegen |
+
+## Nach Firmware-Updates
+
+Python und `/opt` überstehen ein Update nicht, Config und Dienst schon. Beim ersten Start nach dem Update merkt der Dienst, dass Python fehlt. Er ruft dann `install-unified-respondd.sh --auto` auf. Das wartet bis zu 30 Minuten aufs Netz, installiert alles neu und startet den Dienst.
+
+## Wie es funktioniert
+
+### Parker
+
+Erkannt wird Parker am Paket `ffbs-mesh-vpn-parker`. Ein `bat0` kann es trotzdem geben.
+
+- Der Knoten sendet nichts von sich aus. **polld** auf jedem Parker-Gateway fragt jeden Knoten per Unicast an `<Präfix>::1`, UDP 1001, ab, und zwar von einem zufälligen Port aus. Jede Antwort reicht polld an yanic weiter.
+- Port 1001 gehört Gluons respondd. Deshalb liest `parker_responder.py` die Anfragen nur mit (Packet-Socket) und schickt die AP-Daten an Adresse und Port der jeweiligen Anfrage. Startet polld neu oder fragen mehrere Gateways, passt es sich von selbst an.
+- Pro Absender gibt es höchstens alle 10 s eine Antwort (`responder_min_interval`). Anfragen über `br-wan` und `lo` werden ignoriert (`responder_ignore_interfaces`).
+- `unicast_*`, `interface` und `multicast_*` aus der Config werden im Parker-Modus nicht verwendet. `multicast_enabled` muss `false` bleiben.
+
+### batman
+
+- unified_respondd sendet im Unicast-Modus jede Minute an yanic, und zwar an dessen Link-Local auf `br-<domain>`, UDP 45124, über `bat0`. Bei FFMUC lassen die Gateways Port 45124 aus dem Mesh durch.
+- Beim ersten Lauf lauscht das Skript bis zu 75 s auf `bat0`, bis yanic seine Minutenabfrage schickt, und trägt dessen Adresse ein. Später geht das mit `--find-yanic`.
+
+### Controller über das WAN
+
+Gluon bzw. Parker schickt den Verkehr des Knotens über `main` in den Tunnel. Das Heimnetz steht nur in Routing-Tabelle 1 (WAN). Der Dienst legt deshalb beim Start für jede `controller_url` mit IP eine Regel `to <IP>/32 lookup 1 priority 14000` an und entfernt sie beim Stoppen wieder. Trag in der Config die **IP** des Controllers ein, keinen Namen, denn DNS läuft auf dem Knoten über das Mesh.
+
+## Controller vorbereiten
+
+- Lokalen Benutzer ohne 2FA anlegen, nur lesend (UniFi: *View Only*, Omada: *Viewer*, UISP: Read-only-Token).
+- Bei jedem AP unter *Settings → SNMP*: **Location** = `48.1351, 11.5820`, **Contact** = Kontakt für die Karte. APs ohne Standort stehen mit `unknown_location: omit` in der Liste, aber nicht auf der Karte.
+- Die Freifunk-SSID muss auf `ssid_regex` passen.
+- `offloader_mac`: Der Schlüssel ist der Site-Name, wie der Controller ihn anzeigt (meist `Default`), der Wert die Primär-MAC des Offloaders.
+
+## Fehlersuche
+
+| Meldung / Symptom | Ursache |
+|---|---|
+| `Connection to <IP> timed out` | Controller nicht über das WAN erreichbar: `ip -4 rule \| grep 14000` und `ping <IP>` prüfen. |
+| `[Errno 98] Address in use` | `multicast_enabled: true` in der Config, oder falscher Modus (siehe `head -4 /usr/sbin/unified-respondd`). |
+| `Using unicast method` im Log auf einem Parker-Knoten | Wrapper im batman-Modus: Skript neu ausführen, in der Ausgabe muss `Modus: parker` stehen. |
+| `InsecureRequestWarning` | harmlos, kommt von `ssl_verify: false` (selbstsigniertes Zertifikat). |
+| Neue Version wird nicht geladen | `raw.githubusercontent.com` cacht einige Minuten: statt `main` die Commit-ID in die URL schreiben. |
+
+## Hinweise
+
+- FFMUC empfiehlt im Wiki ([knb:unified-respondd](https://ffmuc.net/wiki/knb:unified-respondd)) eigentlich die zentrale Instanz. Die erreicht einen Controller im Heimnetz aber nicht. Stimm den Betrieb am Offloader kurz mit den Admins ab.
+- Python mit Abhängigkeiten braucht rund 40 MB auf `/overlay`. Auf Geräten mit SD-Karte ist das kein Problem, auf kleinen Routern schon.
