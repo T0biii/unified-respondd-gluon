@@ -32,6 +32,7 @@ Respondd-Benutzer darf nur lesen.
 """
 
 import argparse
+import collections
 import logging
 import os
 import sys
@@ -117,28 +118,40 @@ def last_seen(user):
     return seen / 1000 if seen > 10**11 else seen
 
 
+def skip_reason(user, net_ids, net_names, active, now, min_offline_hours):
+    """None if the client may be forgotten, otherwise why not."""
+    mac = str(user.get("mac", "")).lower()
+    if not mac:
+        return "ohne MAC"
+    if mac in active:
+        return "gerade verbunden"
+    net_id, net_name = network_of(user)
+    if net_id is None and net_name is None:
+        return "ohne Netzangabe"
+    if net_id not in net_ids and (net_id or net_name not in net_names):
+        return "anderes Netz"
+    if user.get("name") or user.get("note") or user.get("noted"):
+        return "Name/Notiz"
+    if user.get("use_fixedip") or user.get("fixed_ip") or user.get("blocked"):
+        return "feste IP/gesperrt"
+    if now - last_seen(user) < min_offline_hours * 3600:
+        return f"kürzer als {min_offline_hours:g} h offline"
+    return None
+
+
 def is_stale(user, net_ids, net_names, active, now, min_offline_hours):
     """True if the client may be forgotten."""
-    mac = str(user.get("mac", "")).lower()
-    if not mac or mac in active:
-        return False
-    net_id, net_name = network_of(user)
-    if net_id not in net_ids and (net_id or net_name not in net_names):
-        return False  # anderes Netz oder unbekannt: nicht anfassen
-    if user.get("name") or user.get("note") or user.get("noted"):
-        return False  # von Hand benannt
-    if user.get("use_fixedip") or user.get("fixed_ip") or user.get("blocked"):
-        return False
-    return now - last_seen(user) >= min_offline_hours * 3600
+    return skip_reason(user, net_ids, net_names, active, now, min_offline_hours) is None
 
 
 def known_clients(c, site):
-    """All known clients of the site. Falls back to the v2 API, which newer
-    controllers use for the client history, if stat/alluser has no network."""
+    """All known clients of the site. stat/alluser does not name the network
+    of every client; the v2 client history, which newer controllers use,
+    fills in what is missing."""
     users = c._api_write(
         "stat/alluser", {"type": "all", "conn": "all", "within": HISTORY_HOURS}
     ) or []
-    if any(network_of(u) != (None, None) for u in users):
+    if users and all(network_of(u) != (None, None) for u in users):
         return users
     try:
         history = c._read(
@@ -148,10 +161,25 @@ def known_clients(c, site):
     except Exception as ex:
         logger.debug("v2-Client-Historie nicht verfügbar: %s", ex)
         return users
-    if isinstance(history, list) and history:
-        logger.debug("nutze v2-Client-Historie (%d Einträge)", len(history))
-        return history
-    return users
+    if not isinstance(history, list):
+        return users
+    by_mac = {str(u.get("mac", "")).lower(): u for u in users}
+    added = filled = 0
+    for h in history:
+        mac = str(h.get("mac", "")).lower()
+        u = by_mac.get(mac)
+        if u is None:
+            if mac:
+                by_mac[mac] = h
+                added += 1
+        elif network_of(u) == (None, None) and network_of(h) != (None, None):
+            for key in ("last_connection_network_id", "last_connection_network_name"):
+                if h.get(key):
+                    u[key] = h[key]
+            filled += 1
+    logger.debug("v2-Client-Historie: %d Einträge, %d Netze ergänzt, %d Clients dazu",
+                 len(history), filled, added)
+    return list(by_mac.values())
 
 
 def connect(s):
@@ -181,7 +209,8 @@ def run_once(s, apply, verbose):
     total = 0
     for site in sites_of(c, s):
         label = site.get("desc") or site["name"]
-        nets = find_networks(c._api_read("rest/networkconf") or [], s["network"], s["vlan"])
+        all_nets = c._api_read("rest/networkconf") or []
+        nets = find_networks(all_nets, s["network"], s["vlan"])
         if not nets:
             logger.warning("Site %s: kein Netz %s gefunden, übersprungen",
                            label, s["network"] if s["network"] else f"mit VLAN {s['vlan']}")
@@ -189,11 +218,25 @@ def run_once(s, apply, verbose):
         active = {str(u.get("mac", "")).lower() for u in c.get_clients() or []}
         users = known_clients(c, site["name"])
         now = time.time()
-        stale = [
-            u for u in users
-            if is_stale(u, set(nets), set(nets.values()), active, now, s["min_offline_hours"])
-        ]
+        stale, reasons, others = [], collections.Counter(), collections.Counter()
+        net_name_of = {n.get("_id"): n.get("name", "?") for n in all_nets}
+        for u in users:
+            why = skip_reason(u, set(nets), set(nets.values()), active, now, s["min_offline_hours"])
+            if why is None:
+                stale.append(u)
+                continue
+            reasons[why] += 1
+            if why == "anderes Netz":
+                net_id, net_name = network_of(u)
+                others[net_name or net_name_of.get(net_id, net_id)] += 1
         nets_txt = ", ".join(sorted(nets.values()))
+        if not apply or verbose:
+            # Warum wird was nicht vergessen? Hilft beim Einstellen.
+            logger.info("Site %s: übersprungen: %s", label, ", ".join(
+                f"{why} {n}" for why, n in reasons.most_common()) or "nichts")
+            if others:
+                logger.info("Site %s: andere Netze: %s", label, ", ".join(
+                    f"{name} {n}" for name, n in others.most_common()))
         if verbose:
             for u in sorted(stale, key=last_seen):
                 seen = last_seen(u)
