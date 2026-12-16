@@ -79,7 +79,7 @@ UniFi merkt sich jeden Client, der jemals verbunden war. Mit einer offenen Freif
 
 `unified-respondd-cleanup` vergisst (wie *Forget* in der Oberfläche) alle bekannten Clients, die
 
-- zuletzt im Freifunk-Netz verbunden waren (`network`: Name des Netzes, oder `vlan`: VLAN-ID),
+- zuletzt im Freifunk-Netz verbunden waren (`network`: Name des Netzes, oder `vlan`: VLAN-ID). Nennt der Controller kein Netz, was bei älteren WLAN-Clients oft so ist, zählt das Netz des WLANs, in dem sie zuletzt waren,
 - gerade nicht verbunden sind,
 - seit mindestens `min_offline_hours` nicht mehr gesehen wurden,
 - weder einen Namen, eine Notiz, eine feste IP noch eine Sperre haben.

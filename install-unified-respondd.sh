@@ -250,7 +250,8 @@ Der Controller merkt sich jeden Client, der jemals verbunden war. Mit einer
 offenen Freifunk-SSID sammeln sich so schnell Hunderte Einträge (MAC,
 Hostname, Zeitpunkte) an. Dieses Programm vergisst (forget-sta) alle bekannten
 Clients, die
-  - zuletzt im Freifunk-Netz (Name oder VLAN) verbunden waren,
+  - zuletzt im Freifunk-Netz (Name oder VLAN) verbunden waren (nennt der
+    Controller kein Netz, zählt das Netz des WLANs, in dem sie zuletzt waren),
   - gerade nicht verbunden sind,
   - seit mindestens min_offline_hours nicht mehr gesehen wurden und
   - weder Namen noch Notiz, feste IP oder Sperre haben.
@@ -355,6 +356,26 @@ def network_of(user):
         user.get("last_connection_network_id") or user.get("network_id"),
         user.get("last_connection_network_name") or user.get("network"),
     )
+
+
+def fill_network(users, wlans):
+    """Derives the network of clients the controller names none for (often
+    offline WiFi clients): from their per-client network override, or else
+    from the network of the WLAN (SSID) they were last connected to.
+    Returns how many clients got a network."""
+    filled = 0
+    for u in users:
+        if network_of(u) != (None, None):
+            continue
+        net_id = None
+        if u.get("virtual_network_override_enabled"):
+            net_id = u.get("virtual_network_override_id")
+        if not net_id:
+            net_id = wlans.get(u.get("wlanconf_id"), {}).get("networkconf_id")
+        if net_id:
+            u["last_connection_network_id"] = net_id
+            filled += 1
+    return filled
 
 
 def last_seen(user):
@@ -462,6 +483,10 @@ def run_once(s, apply, verbose):
             continue
         active = {str(u.get("mac", "")).lower() for u in c.get_clients() or []}
         users = known_clients(c, site["name"])
+        if any(network_of(u) == (None, None) for u in users):
+            wlans = {w.get("_id"): w for w in c._api_read("rest/wlanconf") or []}
+            n = fill_network(users, wlans)
+            logger.debug("Site %s: Netz von %d Clients über ihr WLAN ermittelt", label, n)
         now = time.time()
         stale, reasons, others = [], collections.Counter(), collections.Counter()
         net_name_of = {n.get("_id"): n.get("name", "?") for n in all_nets}
