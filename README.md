@@ -39,6 +39,7 @@ Das Skript lässt sich beliebig oft ausführen. Deine Config bleibt dabei unver�
 |---|---|
 | `sh install-unified-respondd.sh` | installieren / aktualisieren / Dienst neu starten |
 | `sh install-unified-respondd.sh --find-yanic` | nur batman: yanic-Adresse im Mesh suchen |
+| `sh install-unified-respondd.sh --install-cleanup` | nur UniFi: alte Freifunk-Clients im Controller vergessen (siehe unten) |
 | `sh install-unified-respondd.sh --uninstall` | alles entfernen, Config bleibt liegen |
 
 ## Nach Firmware-Updates
@@ -72,6 +73,29 @@ Gluon bzw. Parker schickt den Verkehr des Knotens über `main` in den Tunnel. Da
 - Die Freifunk-SSID muss auf `ssid_regex` passen.
 - `offloader_mac`: Der Schlüssel ist der Site-Name, wie der Controller ihn anzeigt (meist `Default`), der Wert die Primär-MAC des Offloaders.
 
+## Alte Clients aufräumen (UniFi)
+
+UniFi merkt sich jeden Client, der jemals verbunden war. Mit einer offenen Freifunk-SSID stehen so schnell Hunderte nicht verbundene Geräte im Controller, samt MAC, Hostname und Zeitpunkten. unified_respondd selbst legt keine Einträge an, es liest nur die aktiven Clients.
+
+`unified-respondd-cleanup` vergisst (wie *Forget* in der Oberfläche) alle bekannten Clients, die
+
+- zuletzt im Freifunk-Netz verbunden waren (`network`: Name des Netzes, oder `vlan`: VLAN-ID),
+- gerade nicht verbunden sind,
+- seit mindestens `min_offline_hours` nicht mehr gesehen wurden,
+- weder einen Namen, eine Notiz, eine feste IP noch eine Sperre haben.
+
+Clients aus anderen Netzen und solche, bei denen der Controller kein Netz angibt, bleiben unangetastet.
+
+Einrichten:
+
+1. Im Controller einen **zweiten** lokalen Account ohne 2FA mit Schreibrechten anlegen (Network: *Site Admin*). Der Account für respondd bleibt *View Only*.
+2. `sh /root/install-unified-respondd.sh --install-cleanup` hängt den Abschnitt `cleanup:` an die Config an.
+3. Dort `username`, `password` und `network` (oder `vlan`) eintragen.
+4. Probelauf, ändert nichts und listet die betroffenen Clients: `unified-respondd-cleanup`
+5. Passt die Liste: `enabled: true` setzen und `/etc/init.d/unified-respondd restart`. Der Dienst räumt dann alle `interval_minutes` auf. Einmalig von Hand geht es mit `unified-respondd-cleanup --apply -v`.
+
+Controller, Port, Version und `ssl_verify` kommen aus dem oberen Teil der Config, außer sie stehen auch im Abschnitt `cleanup:`. Ein Client, der wiederkommt, taucht im Controller einfach neu auf.
+
 ## Fehlersuche
 
 | Meldung / Symptom | Ursache |
@@ -79,6 +103,8 @@ Gluon bzw. Parker schickt den Verkehr des Knotens über `main` in den Tunnel. Da
 | `Connection to <IP> timed out` | Controller nicht über das WAN erreichbar: `ip -4 rule \| grep 14000` und `ping <IP>` prüfen. |
 | `[Errno 98] Address in use` | `multicast_enabled: true` in der Config, oder falscher Modus (siehe `head -4 /usr/sbin/unified-respondd`). |
 | `Using unicast method` im Log auf einem Parker-Knoten | Wrapper im batman-Modus: Skript neu ausführen, in der Ausgabe muss `Modus: parker` stehen. |
+| Cleanup: `kein Netz ... gefunden` | `network` muss genau wie in *Settings → Networks* heißen, oder `vlan` nutzen. |
+| Cleanup: `Login failed` / `NoPermission` | Account für cleanup braucht Schreibrechte und darf kein 2FA haben. |
 | `InsecureRequestWarning` | harmlos, kommt von `ssl_verify: false` (selbstsigniertes Zertifikat). |
 | Neue Version wird nicht geladen | `raw.githubusercontent.com` cacht einige Minuten: statt `main` die Commit-ID in die URL schreiben. |
 
