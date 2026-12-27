@@ -42,6 +42,17 @@ Das Skript lässt sich beliebig oft ausführen. Deine Config bleibt dabei unver�
 | `sh install-unified-respondd.sh --install-cleanup` | nur UniFi: alte Freifunk-Clients im Controller vergessen (siehe unten) |
 | `sh install-unified-respondd.sh --uninstall` | alles entfernen, Config bleibt liegen |
 
+## Aktualisieren
+
+Das Skript neu laden und ausführen (derselbe Befehl wie im Schnellstart). Es installiert die gepinnte Version, derzeit unified_respondd 0.3.0, und startet den Dienst neu. Die Config bleibt unverändert.
+
+Beim Wechsel von 0.2.0 auf [0.3.0](https://github.com/freifunkMUC/unified_respondd/releases/tag/v0.3.0) beachten:
+
+- `ssl_verify` muss `true`, `false` oder der Pfad einer CA-Datei sein. Leere Werte, `0` und `1` lehnt unified_respondd jetzt ab, der Dienst startet dann nicht.
+- Offloader, die in der Nodelist stehen, werden automatisch erkannt. `offloader_mac` hat weiter Vorrang. Abschalten geht mit `offloader_autodetect: false`, für einzelne Offloader mit `offloader_exclude` (Liste von MACs).
+- APs, die nicht verbunden sind, werden strenger aussortiert.
+- UISP-Geräte melden keinen Traffic mehr.
+
 ## Nach Firmware-Updates
 
 Python und `/opt` überstehen ein Update nicht, Config und Dienst schon. Beim ersten Start nach dem Update merkt der Dienst, dass Python fehlt. Er ruft dann `install-unified-respondd.sh --auto` auf. Das wartet bis zu 30 Minuten aufs Netz, installiert alles neu und startet den Dienst.
@@ -71,7 +82,7 @@ Gluon bzw. Parker schickt den Verkehr des Knotens über `main` in den Tunnel. Da
 - Lokalen Benutzer ohne 2FA anlegen, nur lesend (UniFi: *View Only*, Omada: *Viewer*, UISP: Read-only-Token).
 - Bei jedem AP unter *Settings → SNMP*: **Location** = `48.1351, 11.5820`, **Contact** = Kontakt für die Karte. APs ohne Standort stehen mit `unknown_location: omit` in der Liste, aber nicht auf der Karte.
 - Die Freifunk-SSID muss auf `ssid_regex` passen.
-- `offloader_mac`: Der Schlüssel ist der Site-Name, wie der Controller ihn anzeigt (meist `Default`), der Wert die Primär-MAC des Offloaders.
+- `offloader_mac`: Der Schlüssel ist der Site-Name, wie der Controller ihn anzeigt (meist `Default`), der Wert die Primär-MAC des Offloaders. Fehlt eine Site, sucht unified_respondd den Offloader selbst: bei UniFi über das Standard-Gateway des AP, bei Omada über den Site-Namen im Hostnamen.
 
 ## Alte Clients aufräumen (UniFi)
 
@@ -105,6 +116,7 @@ Controller, Port, Version und `ssl_verify` kommen aus dem oberen Teil der Config
 | `Using unicast method` im Log auf einem Parker-Knoten | Wrapper im batman-Modus: Skript neu ausführen, in der Ausgabe muss `Modus: parker` stehen. |
 | Cleanup: `kein Netz ... gefunden` | `network` muss genau wie in *Settings → Networks* heißen, oder `vlan` nutzen. |
 | Cleanup: `Login failed` / `NoPermission` | Account für cleanup braucht Schreibrechte und darf kein 2FA haben. |
+| `ssl_verify must be true, false or the path of a CA file` | Seit 0.3.0 sind leere Werte, `0` und `1` nicht mehr erlaubt: `true` oder `false` eintragen. |
 | `InsecureRequestWarning` | harmlos, kommt von `ssl_verify: false` (selbstsigniertes Zertifikat). |
 | Neue Version wird nicht geladen | `raw.githubusercontent.com` cacht einige Minuten: statt `main` die Commit-ID in die URL schreiben. |
 

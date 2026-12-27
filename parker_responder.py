@@ -50,9 +50,24 @@ def parse_udp6(pkt):
     return src, dst, sport, dport, payload
 
 
+class ReportingSocket(socket.socket):
+    """Remembers the last send error: ResponddClient only logs it (since 0.3.0)."""
+
+    error = None
+
+    def sendto(self, *args):
+        try:
+            return super().sendto(*args)
+        except OSError as exc:
+            self.error = exc
+            raise
+
+
 class Responder:
     def __init__(self, cfg, raw):
         self.client = ResponddClient(cfg)
+        self.client._sock.close()
+        self.client._sock = ReportingSocket(socket.AF_INET6, socket.SOCK_DGRAM)
         self.ignore = set(raw.get("responder_ignore_interfaces", ["br-wan", "lo"]))
         self.min_interval = float(raw.get("responder_min_interval", 10))
         self.fetched_at = None
@@ -83,10 +98,12 @@ class Responder:
         types, multi = request
         dest = (src, sport, 0, socket.if_nametoindex(ifname))
         structs = {t: self.client.buildStruct(t) for t in types}
-        try:
-            self.client.sendStruct(dest, structs, multi)
-        except OSError as exc:
-            logger.warning("Antwort an [%s]:%d fehlgeschlagen: %s", src, sport, exc)
+        self.client._sock.error = None
+        self.client.sendStruct(dest, structs, multi)
+        if self.client._sock.error is not None:
+            logger.warning(
+                "Antwort an [%s]:%d fehlgeschlagen: %s", src, sport, self.client._sock.error
+            )
             return
         count = len(getattr(self.client._aps, "accesspoints", []) or [])
         logger.info("%d APs an [%s]:%d (%s) gesendet", count, src, sport, ifname)
