@@ -27,8 +27,8 @@ SELF=/root/install-unified-respondd.sh
 # Python & Pakete mit C-Erweiterungen kommen vom Paketmanager (opkg oder apk)
 SYS_PKGS="python3 python3-pip python3-yaml python3-requests ca-bundle"
 
-# Reine Python-Pakete, fest versioniert (passend zu unified_respondd 0.2.0)
-PIP_PKGS="unified_respondd==0.2.0 dataclasses-json==0.6.7 marshmallow==3.26.2
+# Reine Python-Pakete, fest versioniert (passend zu unified_respondd 0.3.0)
+PIP_PKGS="unified_respondd==0.3.0 dataclasses-json==0.6.7 marshmallow==3.26.2
 typing-inspect==0.9.0 mypy_extensions==1.2.0 typing_extensions==4.16.0
 packaging==26.4 geopy==2.5.0 geographiclib==2.1 pyunifi==2.21"
 
@@ -166,9 +166,24 @@ def parse_udp6(pkt):
     return src, dst, sport, dport, payload
 
 
+class ReportingSocket(socket.socket):
+    """Remembers the last send error: ResponddClient only logs it (since 0.3.0)."""
+
+    error = None
+
+    def sendto(self, *args):
+        try:
+            return super().sendto(*args)
+        except OSError as exc:
+            self.error = exc
+            raise
+
+
 class Responder:
     def __init__(self, cfg, raw):
         self.client = ResponddClient(cfg)
+        self.client._sock.close()
+        self.client._sock = ReportingSocket(socket.AF_INET6, socket.SOCK_DGRAM)
         self.ignore = set(raw.get("responder_ignore_interfaces", ["br-wan", "lo"]))
         self.min_interval = float(raw.get("responder_min_interval", 10))
         self.fetched_at = None
@@ -199,10 +214,12 @@ class Responder:
         types, multi = request
         dest = (src, sport, 0, socket.if_nametoindex(ifname))
         structs = {t: self.client.buildStruct(t) for t in types}
-        try:
-            self.client.sendStruct(dest, structs, multi)
-        except OSError as exc:
-            logger.warning("Antwort an [%s]:%d fehlgeschlagen: %s", src, sport, exc)
+        self.client._sock.error = None
+        self.client.sendStruct(dest, structs, multi)
+        if self.client._sock.error is not None:
+            logger.warning(
+                "Antwort an [%s]:%d fehlgeschlagen: %s", src, sport, self.client._sock.error
+            )
             return
         count = len(getattr(self.client._aps, "accesspoints", []) or [])
         logger.info("%d APs an [%s]:%d (%s) gesendet", count, src, sport, ifname)
@@ -711,11 +728,13 @@ controller_port: 443
 version: UDMP-unifiOS             # UniFi OS (Cloud Gateway / UDM); eigener Controller: v5 + Port 8443
 username: respondd                # lokaler Account ohne 2FA, Lesezugriff reicht
 password: CHANGE_ME
-ssl_verify: false                 # Gateway hat ein selbstsigniertes Zertifikat
+ssl_verify: false                 # selbstsigniertes Zertifikat; erlaubt: true, false oder Pfad einer CA-Datei
 ssid_regex: .*freifunk.*          # muss auf die Freifunk-SSID passen
 
 offloader_mac:
     Default: $mac    # UniFi-Site-Name (wie im Controller angezeigt) -> Primär-MAC dieses Knotens
+# offloader_autodetect: false     # Offloader nicht automatisch erkennen (greift nur, wenn oben keiner passt)
+# offloader_exclude: ["02:00:00:00:00:01"]   # oder nur diese nie automatisch nehmen
 nodelist: https://gw04.ext.ffmuc.net/meshviewer.json
 fallback_domain: ${site}_${domain}
 
