@@ -44,7 +44,7 @@ Das Skript lässt sich beliebig oft ausführen. Deine Config bleibt dabei unver�
 
 ## Aktualisieren
 
-Das Skript neu laden und ausführen (derselbe Befehl wie im Schnellstart). Es installiert die gepinnte Version, derzeit unified_respondd 0.3.0, und startet den Dienst neu. Die Config bleibt unverändert.
+Das Skript neu laden und ausführen (derselbe Befehl wie im Schnellstart). Es installiert die gepinnte Version, derzeit unified_respondd 0.3.1, und startet den Dienst neu. Die Config bleibt unverändert.
 
 Beim Wechsel von 0.2.0 auf [0.3.0](https://github.com/freifunkMUC/unified_respondd/releases/tag/v0.3.0) beachten:
 
@@ -52,6 +52,11 @@ Beim Wechsel von 0.2.0 auf [0.3.0](https://github.com/freifunkMUC/unified_respon
 - Offloader, die in der Nodelist stehen, werden automatisch erkannt. `offloader_mac` hat weiter Vorrang. Abschalten geht mit `offloader_autodetect: false`, für einzelne Offloader mit `offloader_exclude` (Liste von MACs).
 - APs, die nicht verbunden sind, werden strenger aussortiert.
 - UISP-Geräte melden keinen Traffic mehr.
+
+Beim Wechsel von 0.3.0 auf [0.3.1](https://github.com/freifunkMUC/unified_respondd/releases/tag/v0.3.1):
+
+- Ist die Nodelist kurz nicht erreichbar, gilt die letzte bis zu 15 Minuten weiter. Die Verknüpfung zum Offloader bleibt so erhalten.
+- Nur Omada: Der Site-Name muss als ganzes Wort im Hostnamen des Offloaders stehen (`sitename-offloader`, nicht `sitenameoffloader`). Sonst den Offloader umbenennen oder `offloader_mac` setzen.
 
 ## Nach Firmware-Updates
 
@@ -82,7 +87,7 @@ Gluon bzw. Parker schickt den Verkehr des Knotens über `main` in den Tunnel. Da
 - Lokalen Benutzer ohne 2FA anlegen, nur lesend (UniFi: *View Only*, Omada: *Viewer*, UISP: Read-only-Token).
 - Bei jedem AP unter *Settings → SNMP*: **Location** = `48.1351, 11.5820`, **Contact** = Kontakt für die Karte. APs ohne Standort stehen mit `unknown_location: omit` in der Liste, aber nicht auf der Karte.
 - Die Freifunk-SSID muss auf `ssid_regex` passen.
-- `offloader_mac`: Der Schlüssel ist der Site-Name, wie der Controller ihn anzeigt (meist `Default`), der Wert die Primär-MAC des Offloaders. Fehlt eine Site, sucht unified_respondd den Offloader selbst: bei UniFi über das Standard-Gateway des AP, bei Omada über den Site-Namen im Hostnamen.
+- `offloader_mac`: Der Schlüssel ist der Site-Name, wie der Controller ihn anzeigt (meist `Default`), der Wert die Primär-MAC des Offloaders. Fehlt eine Site, sucht unified_respondd den Offloader selbst: bei UniFi über das Standard-Gateway des AP, bei Omada über den Site-Namen als ganzes Wort im Hostnamen.
 
 ## Alte Clients aufräumen (UniFi)
 
